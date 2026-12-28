@@ -2,88 +2,92 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:sp="clr-namespace:ScottPlot.WPF;assembly=ScottPlot.WPF"
-        Title="Stutter Sherlock" Width="900" Height="600" MinWidth="700" MinHeight="420"
+        Title="Stutter Sherlock" Icon="/logo.png" Width="960" Height="740" MinWidth="900" MinHeight="620"
         Background="{StaticResource BackgroundBrush}">
     <Grid x:Name="Root" Margin="16">
-        <Grid.RenderTransform>
-            <TranslateTransform x:Name="RootOffset" />
-        </Grid.RenderTransform>
+        <Grid.RenderTransform><TranslateTransform x:Name="RootOffset" /></Grid.RenderTransform>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+            <RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition Height="190" /><RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <DockPanel>
-            <Button DockPanel.Dock="Right" Width="160" Content="{Binding ButtonText}" Command="{Binding ToggleCommand}">
-                <Button.Style>
-                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding IsRecording}" Value="True">
-                                <Setter Property="Background" Value="#C9433B" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </Button.Style>
-            </Button>
-            <TextBlock DockPanel.Dock="Right" Margin="0,0,20,0" FontSize="20" Text="{Binding ElapsedText}" />
+        <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal">
-                <Ellipse x:Name="RecordDot" Width="9" Height="9" Margin="0,0,10,0" Fill="#FF5A50" Opacity="0" />
-                <TextBlock Text="Stutter Sherlock" FontSize="20" FontWeight="SemiBold" />
+                <Image Source="/logo.png" Width="32" Height="32" Margin="0,0,8,0" />
+                <TextBlock Text="Stutter Sherlock" FontSize="19" FontWeight="SemiBold" />
+                <Ellipse x:Name="RecordDot" Width="9" Height="9" Margin="10,0,0,0" Fill="#FF5A50" Opacity="0" />
             </StackPanel>
-        </DockPanel>
-        <Grid Grid.Row="1" Margin="0,14,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition />
-                <ColumnDefinition />
-                <ColumnDefinition />
-            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="1" HorizontalAlignment="Center">
+                <Button Width="220" FontSize="16" Content="{Binding ButtonText}" Command="{Binding ToggleCommand}">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                            <Style.Triggers><DataTrigger Binding="{Binding IsRecording}" Value="True"><Setter Property="Background" Value="#C9433B" /></DataTrigger></Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <TextBlock Text="{Binding ElapsedText}" HorizontalAlignment="Center" FontSize="18" Margin="0,6,0,0" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+                <Button Content="Latency" Padding="10,6" Margin="0,0,6,0" Click="OnLatency" />
+                <Button x:Name="ScanButton" Padding="10,6" Click="OnScan" />
+                <Button x:Name="AdminButton" Padding="10,6" Margin="6,0,0,0" Click="OnAdmin" />
+                <Button x:Name="LangButton" Padding="10,6" Margin="6,0,0,0" Click="OnLanguage" />
+            </StackPanel>
+        </Grid>
+        <TextBlock x:Name="Status" Grid.Row="1" Margin="0,8" HorizontalAlignment="Center" TextWrapping="Wrap" Text="{Binding StatusText}" Foreground="{StaticResource MutedBrush}" />
+        <Grid Grid.Row="2" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
             <Border Grid.Column="0" Margin="0,0,6,0" Padding="14,10" CornerRadius="6" Background="{StaticResource PanelBrush}">
                 <StackPanel>
-                    <TextBlock Text="İşlemci" Foreground="{StaticResource MutedBrush}" />
-                    <TextBlock Text="{Binding CpuText}" FontSize="18" Margin="0,2,0,8" />
-                    <Grid Height="3">
-                        <Rectangle Fill="#333333" />
-                        <Rectangle Fill="#A0A0A0" RenderTransformOrigin="0,0.5">
-                            <Rectangle.RenderTransform>
-                                <ScaleTransform x:Name="CpuScale" ScaleX="0" />
-                            </Rectangle.RenderTransform>
-                        </Rectangle>
-                    </Grid>
+                    <TextBlock x:Name="Title0" HorizontalAlignment="Center" Foreground="{StaticResource MutedBrush}" />
+                    <TextBlock Text="{Binding CpuText}" HorizontalAlignment="Center" FontSize="18" Margin="0,4,0,8" />
+                    <Grid Height="4"><Rectangle Fill="#333333" /><Rectangle Fill="#A0A0A0" RenderTransformOrigin="0,0.5"><Rectangle.RenderTransform><ScaleTransform x:Name="CpuScale" ScaleX="0" /></Rectangle.RenderTransform></Rectangle></Grid>
                 </StackPanel>
             </Border>
             <Border Grid.Column="1" Margin="6,0" Padding="14,10" CornerRadius="6" Background="{StaticResource PanelBrush}">
                 <StackPanel>
-                    <TextBlock Text="Bellek (RAM)" Foreground="{StaticResource MutedBrush}" />
-                    <TextBlock Text="{Binding RamText}" FontSize="18" Margin="0,2,0,8" />
-                    <Grid Height="3">
-                        <Rectangle Fill="#333333" />
-                        <Rectangle Fill="#0078D7" RenderTransformOrigin="0,0.5">
-                            <Rectangle.RenderTransform>
-                                <ScaleTransform x:Name="RamScale" ScaleX="0" />
-                            </Rectangle.RenderTransform>
-                        </Rectangle>
-                    </Grid>
+                    <TextBlock x:Name="Title1" HorizontalAlignment="Center" Foreground="{StaticResource MutedBrush}" />
+                    <TextBlock Text="{Binding RamText}" HorizontalAlignment="Center" FontSize="18" Margin="0,4,0,8" />
+                    <Grid Height="4"><Rectangle Fill="#333333" /><Rectangle Fill="#0078D7" RenderTransformOrigin="0,0.5"><Rectangle.RenderTransform><ScaleTransform x:Name="RamScale" ScaleX="0" /></Rectangle.RenderTransform></Rectangle></Grid>
                 </StackPanel>
             </Border>
             <Border Grid.Column="2" Margin="6,0,0,0" Padding="14,10" CornerRadius="6" Background="{StaticResource PanelBrush}">
                 <StackPanel>
-                    <TextBlock Text="Commit" Foreground="{StaticResource MutedBrush}" />
-                    <TextBlock Text="{Binding CommitText}" FontSize="18" Margin="0,2,0,8" />
-                    <Grid Height="3">
-                        <Rectangle Fill="#333333" />
-                        <Rectangle Fill="#FF8C3C" RenderTransformOrigin="0,0.5">
-                            <Rectangle.RenderTransform>
-                                <ScaleTransform x:Name="CommitScale" ScaleX="0" />
-                            </Rectangle.RenderTransform>
-                        </Rectangle>
-                    </Grid>
+                    <TextBlock x:Name="Title2" HorizontalAlignment="Center" Foreground="{StaticResource MutedBrush}" />
+                    <TextBlock Text="{Binding StutterText}" HorizontalAlignment="Center" FontSize="18" Margin="0,4,0,8" />
+                    <Rectangle Height="4" Fill="#FF8C3C" />
                 </StackPanel>
             </Border>
         </Grid>
-        <Border Grid.Row="2" Padding="8" CornerRadius="6" Background="{StaticResource PanelBrush}">
-            <sp:WpfPlot x:Name="Chart" />
+        <Border Grid.Row="3" Padding="8" CornerRadius="6" Background="{StaticResource PanelBrush}"><sp:WpfPlot x:Name="Chart" /></Border>
+        <Border Grid.Row="4" Margin="0,10,0,0" Padding="12,8" CornerRadius="6" Background="{StaticResource PanelBrush}">
+            <Border.Style>
+                <Style TargetType="Border"><Style.Triggers><DataTrigger Binding="{Binding SummaryText}" Value=""><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers></Style>
+            </Border.Style>
+            <TextBlock Text="{Binding SummaryText}" TextWrapping="Wrap" TextAlignment="Center" />
         </Border>
-        <TextBlock x:Name="Status" Grid.Row="3" Margin="0,10,0,0" Text="{Binding StatusText}" Foreground="{StaticResource MutedBrush}" />
+        <Grid Grid.Row="5" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
+            <Border Margin="0,0,6,0" Padding="0,8" CornerRadius="6" Background="{StaticResource PanelBrush}">
+                <DockPanel>
+                    <TextBlock x:Name="ListTitle" DockPanel.Dock="Top" Margin="12,0,0,6" FontWeight="SemiBold" />
+                    <ListBox x:Name="StutterList" ItemsSource="{Binding Stutters}" SelectedItem="{Binding Selected}" DisplayMemberPath="ListText"
+                             Background="Transparent" Foreground="{StaticResource TextBrush}" BorderThickness="0" ItemContainerStyle="{StaticResource Row}" />
+                </DockPanel>
+            </Border>
+            <Border Grid.Column="1" Margin="6,0,0,0" Padding="12,8" CornerRadius="6" Background="{StaticResource PanelBrush}">
+                <DockPanel>
+                    <TextBlock x:Name="DetailTitle" DockPanel.Dock="Top" Margin="0,0,0,6" FontWeight="SemiBold" />
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"><TextBlock Text="{Binding DetailText}" TextWrapping="Wrap" VerticalAlignment="Top" /></ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+        <StackPanel Grid.Row="6" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
+            <TextBlock x:Name="SensLabel" Margin="0,0,8,0" Foreground="{StaticResource MutedBrush}" />
+            <RadioButton x:Name="S30" Style="{StaticResource Segment}" IsChecked="{Binding Is30}" />
+            <RadioButton x:Name="S50" Style="{StaticResource Segment}" IsChecked="{Binding Is50}" />
+            <RadioButton x:Name="S100" Style="{StaticResource Segment}" IsChecked="{Binding Is100}" />
+            <CheckBox x:Name="Net" Margin="20,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextBrush}" IsChecked="{Binding CheckNetwork}" />
+        </StackPanel>
     </Grid>
 </Window>

@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using StutterSherlock.Core;
 using StutterSherlock.Models;
 using StutterSherlock.Native;
 using StutterSherlock.ViewModels;
@@ -14,17 +15,31 @@ public partial class MainWindow : Window
     private const double WindowSeconds = 60;
     private readonly MainViewModel _viewModel;
     private IReadOnlyList<SystemSample> _samples = Array.Empty<SystemSample>();
+    private IReadOnlyList<StutterEvent> _events = Array.Empty<StutterEvent>();
 
     public MainWindow()
     {
         InitializeComponent();
+        L.English = Storage.LoadEnglish();
         _viewModel = new MainViewModel(Dispatcher);
         DataContext = _viewModel;
 
         ConfigureChart();
-        _viewModel.SamplesChanged += samples =>
+        // FPS mode: start recording by itself when a fullscreen game appears
+        var watch = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        watch.Tick += (_, _) =>
         {
-            _samples = samples;
+            _ = NativeMethods.GetWindowThreadProcessId(NativeMethods.GetForegroundWindow(), out uint pid);
+            if (!_viewModel.IsRecording && OwnedWindows.Count == 0 && GameDetector.Detect((int)pid) is not null)
+                _viewModel.ToggleCommand.Execute(null);
+        };
+        if (Environment.IsPrivilegedProcess) watch.Start();
+        ApplyLanguage();
+        Chart.PreviewMouseLeftButtonDown += OnChartClick;
+        _viewModel.SnapshotChanged += snapshot =>
+        {
+            _samples = snapshot.Samples;
+            _events = snapshot.Events;
             Redraw();
             UpdateBars();
         };
@@ -86,7 +101,6 @@ public partial class MainWindow : Window
         SystemSample? last = _samples.Count > 0 ? _samples[^1] : null;
         SetBar(CpuScale, last?.CpuPercent);
         SetBar(RamScale, last?.RamPercent);
-        SetBar(CommitScale, last?.CommitPercent);
     }
 
     private static void SetBar(ScaleTransform bar, double? percent)
@@ -112,8 +126,9 @@ public partial class MainWindow : Window
         plot.Legend.BackgroundColor = Color.FromHex("#181818");
         plot.Legend.FontColor = Color.FromHex("#E6E6E6");
         plot.Legend.OutlineColor = Color.FromHex("#333333");
-        plot.XLabel("Süre (sn)");
-        plot.YLabel("Kullanım %");
+        plot.XLabel("s");
+        plot.YLabel("%");
+        plot.Axes.Right.Label.Text = "ms / FPS";
         Chart.UserInputProcessor.IsEnabled = false;
         Redraw();
     }
@@ -127,9 +142,11 @@ public partial class MainWindow : Window
         plot.Clear();
         AddLine("RAM %", "#0078D7", s => s.RamPercent);
         AddLine("CPU %", "#A0A0A0", s => s.CpuPercent);
+        AddLine("GPU %", "#B36BFF", s => s.GpuPercent);
 
         double right = Math.Max(WindowSeconds,
             _samples.Count > 0 ? _samples[^1].Elapsed.TotalSeconds : 0);
+        AddLatency(right - WindowSeconds);
         plot.Axes.SetLimits(right - WindowSeconds, right, 0, 105);
         plot.ShowLegend(ScottPlot.Alignment.UpperLeft);
         Chart.Refresh();
@@ -146,6 +163,138 @@ public partial class MainWindow : Window
         line.Color = Color.FromHex(hex);
         line.LineWidth = 2;
         line.LegendText = label;
+    }
+
+    // Sarı: gecikme (sağ eksen). Kırmızı: takılmalar
+    private void AddLatency(double left)
+    {
+        var plot = Chart.Plot;
+        var visible = _events.Where(e => e.Elapsed.TotalSeconds >= left).ToArray();
+        double top = 100;
+
+        if (_samples.Count > 0)
+        {
+            var line = plot.Add.ScatterLine(
+                _samples.Select(s => s.Elapsed.TotalSeconds).ToArray(),
+                _samples.Select(s => s.LatencyMs).ToArray());
+            line.Color = Color.FromHex("#FFD23F");
+            line.LineWidth = 1.5f;
+            line.LegendText = "ms";
+            line.Axes.YAxis = plot.Axes.Right;
+            top = Math.Max(top, _samples.Max(s => s.LatencyMs) * 1.1);
+        }
+
+        var fps = _samples.Where(s => s.Fps.HasValue).ToArray();
+        if (fps.Length > 0)
+        {
+            var line = plot.Add.ScatterLine(fps.Select(s => s.Elapsed.TotalSeconds).ToArray(), fps.Select(s => s.Fps!.Value).ToArray());
+            line.Color = Color.FromHex("#3DDC84");
+            line.LineWidth = 2;
+            line.LegendText = "FPS";
+            line.Axes.YAxis = plot.Axes.Right;
+            top = Math.Max(top, fps.Max(s => s.Fps!.Value) * 1.1);
+        }
+
+        if (visible.Length > 0)
+        {
+            var dots = plot.Add.Markers(
+                visible.Select(e => e.Elapsed.TotalSeconds).ToArray(),
+                visible.Select(e => e.DurationMs).ToArray());
+            dots.Color = Color.FromHex("#FF4D4D");
+            dots.MarkerSize = 9;
+            dots.LegendText = "Stutter";
+            dots.Axes.YAxis = plot.Axes.Right;
+            top = Math.Max(top, visible.Max(e => e.DurationMs) * 1.1);
+        }
+
+        plot.Axes.SetLimitsY(0, top, plot.Axes.Right);
+    }
+
+    // Tıklanan yere en yakın kırmızı noktayı seçer
+    private void OnChartClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        var plot = Chart.Plot;
+        var area = plot.RenderManager.LastRender.DataRect;
+        double scale = VisualTreeHelper.GetDpi(Chart).DpiScaleX;
+        Point mouse = e.GetPosition(Chart);
+
+        double Distance(StutterEvent s)
+        {
+            double dx = plot.Axes.Bottom.GetPixel(s.Elapsed.TotalSeconds, area) - mouse.X * scale;
+            double dy = plot.Axes.Right.GetPixel(s.DurationMs, area) - mouse.Y * scale;
+            return Math.Sqrt(dx * dx + dy * dy);
+        }
+
+        StutterEvent? nearest = _events.MinBy(Distance);
+        if (nearest is null || Distance(nearest) > 14 * scale) return;
+        _viewModel.Selected = nearest;
+        StutterList.ScrollIntoView(nearest);
+    }
+
+    private void ApplyLanguage()
+    {
+        ScanButton.Content = L.T("PC Tara", "Scan PC");
+        AdminButton.Content = L.T("FPS modu (yönetici)", "FPS mode (admin)");
+        AdminButton.Visibility = Environment.IsPrivilegedProcess ? Visibility.Collapsed : Visibility.Visible;
+        LangButton.Content = L.English ? "Türkçe" : "English";
+        AdminButton.Content = L.T("FPS modu", "FPS mode");
+        AdminButton.ToolTip = L.T("Yönetici olarak yeniden açar ve oyun FPS'ini ölçer", "Restarts as admin to measure game FPS");
+        Title0.Text = L.T("İşlemci", "Processor");
+        Title1.Text = L.T("Bellek", "Memory");
+        Title2.Text = L.T("Sonuç", "Result");
+        ListTitle.Text = L.T("Takılmalar (birine tıkla)", "Stutters (click one)");
+        DetailTitle.Text = L.T("Ne oldu?", "What happened?");
+        SensLabel.Text = L.T("Hassasiyet:", "Sensitivity:");
+        S30.Content = L.T("Yüksek", "High");
+        S50.Content = "Normal";
+        S100.Content = L.T("Düşük", "Low");
+        Net.Content = L.T("İnternet gecikmesini de ölç", "Also check network lag");
+    }
+
+    private void OnLanguage(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.IsRecording) return;
+        L.English = !L.English;
+        Storage.SaveEnglish(L.English);
+        ApplyLanguage();
+        _viewModel.RefreshLanguage();
+    }
+
+    private async void OnScan(object sender, RoutedEventArgs e)
+    {
+        string result = await Task.Run(SystemScan.Run);
+        Storage.Log(result);
+        _viewModel.ShowDetail(result);
+    }
+
+    private void OnAdmin(object sender, RoutedEventArgs e)
+    {
+        if (Confirm(L.T("FPS modu, oyunun FPS değerini ve takılan kareleri ölçer. Hiçbir ayarı değiştirmez. Yönetici izni gerekir. Yeniden açılsın mı?",
+                "FPS mode measures game FPS and late frames. It changes no settings. It needs administrator rights. Restart now?")))
+            Restart();
+    }
+
+    private void OnLatency(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.IsRecording) { MessageBox.Show(this, "Stop the recording first."); return; }
+        if (Environment.IsPrivilegedProcess) new Views.LatencyWindow { Owner = this }.ShowDialog();
+        else if (Confirm("Latency measurement needs administrator rights. Restart now? Then click Latency again.")) Restart();
+    }
+
+    private bool Confirm(string text) =>
+        MessageBox.Show(this, text, "Stutter Sherlock", MessageBoxButton.YesNo) == MessageBoxResult.Yes;
+
+    private void Restart()
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" });
+            Close();
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // Kullanıcı izin penceresini reddetti
+        }
     }
 
     private void UseDarkTitleBar()

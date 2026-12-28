@@ -18,19 +18,22 @@ public sealed class ContextSampler : IDisposable
     /// <summary>Arka plan thread'inden tetiklenir.</summary>
     public event Action<SystemSample>? SampleTaken;
 
+    public Func<double>? LatencySource { get; set; }
+    public Func<SystemSample, SystemSample>? Enrich { get; set; }
+
     public IReadOnlyList<SystemSample> Snapshot()
     {
         lock (_sync) return _buffer.ToArray();
     }
 
-    public void Start()
+    public void Start(Stopwatch clock)
     {
         if (_cts is not null) return;
         lock (_sync) _buffer.Clear();
 
         _cts = new CancellationTokenSource();
         CancellationToken token = _cts.Token;
-        _loop = Task.Run(() => RunAsync(token));
+        _loop = Task.Run(() => RunAsync(clock, token));
     }
 
     public async Task StopAsync()
@@ -50,10 +53,13 @@ public sealed class ContextSampler : IDisposable
         }
     }
 
-    private async Task RunAsync(CancellationToken token)
+    private async Task RunAsync(Stopwatch clock, CancellationToken token)
     {
-        var clock = Stopwatch.StartNew();
         bool hasPrevious = NativeMethods.GetSystemTimes(out long prevIdle, out long prevKernel, out long prevUser);
+        // Kaynaklar yalnızca kayıt süresince yaşar
+        using var counters = new PerfCounters();
+        using var processes = new ProcessSampler();
+        processes.Sample();
         using var timer = new PeriodicTimer(Interval);
 
         try
@@ -71,7 +77,14 @@ public sealed class ContextSampler : IDisposable
                 }
                 (hasPrevious, prevIdle, prevKernel, prevUser) = (hasCurrent, idle, kernel, user);
 
-                SystemSample sample = CreateSample(clock.Elapsed, cpu);
+                SystemSample sample = CreateSample(clock.Elapsed, cpu) with { LatencyMs = LatencySource?.Invoke() ?? 0 };
+                sample = counters.Fill(sample);
+                var (top, topIo) = processes.Sample();
+                _ = NativeMethods.GetWindowThreadProcessId(NativeMethods.GetForegroundWindow(), out uint foreground);
+                sample = sample with { TopProcesses = top, TopIoProcess = topIo, ForegroundPid = (int)foreground };
+
+                sample = Enrich?.Invoke(sample) ?? sample;
+
                 lock (_sync)
                 {
                     if (_buffer.Count == Capacity) _buffer.Dequeue();

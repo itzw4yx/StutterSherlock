@@ -6,11 +6,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <AssemblyName>StutterSherlock</AssemblyName>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <Product>Stutter Sherlock</Product>
+    <Version>1.2.0</Version>
     <SatelliteResourceLanguages>tr</SatelliteResourceLanguages>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ScottPlot.WPF" Version="5.0.55" />
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.1.16" />
+    <Resource Include="logo.png" />
   </ItemGroup>
 </Project>
