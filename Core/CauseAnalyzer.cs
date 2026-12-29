@@ -31,14 +31,6 @@ public static class CauseAnalyzer
             if (s.CpuPercent > Thresholds.CpuPercent)
                 causes.Add(new(CauseKind.Cpu, L.T("İşlemci dolu","CPU full"), L.T("İşlemci tamamen doluydu.","The CPU was completely full. Lower game settings or close apps."), 80));
 
-            if (kind is EventKind.Frame or EventKind.FpsDrop)
-            {
-                if (s.GpuPercent > 95)
-                    causes.Add(new(CauseKind.Game, L.T("Ekran kartı dolu","GPU at limit"), L.T("Ekran kartı tam kapasitede. Çözünürlük, gölge veya efektleri düşür.","The GPU is at its limit. Lower resolution, shadows or effects."), 85));
-                else if (s.GpuPercent < 60 && s.CpuPercent > 60)
-                    causes.Add(new(CauseKind.Cpu, L.T("İşlemci darboğazı","Likely CPU bottleneck"), L.T("Ekran kartı beklerken işlemci yoğundu. Görüş mesafesi ve kalabalık ayarlarını düşür.","The GPU was waiting while the CPU was busy. Lower view distance and crowd settings."), 60));
-            }
-
             foreach (ProcessUsage p in s.TopProcesses)
             {
                 if (p.Pid == s.ForegroundPid || p.CpuPercent <= Thresholds.BackgroundCpuPercent) continue;
@@ -59,9 +51,8 @@ public static class CauseAnalyzer
     public static string Summarize(TimeSpan duration, IReadOnlyList<StutterEvent> events)
     {
         if (events.Count == 0) return L.T($"{duration.TotalMinutes:F1} dakikada takılma yok.", $"No stutter in {duration.TotalMinutes:F1} minutes.");
-        string all = string.Join(", ", events.SelectMany(e => e.Causes).GroupBy(c => c.Title).OrderByDescending(g => g.Count()).Take(5).Select(g => $"{g.Key} ×{g.Count()}"));
         Cause top = events.Select(e => e.Causes[0]).GroupBy(c => c.Kind).MaxBy(g => g.Count())!.First();
-        return L.T($"{duration.TotalMinutes:F1} dakikada {events.Count} takılma, en kötü {events.Max(e => e.DurationMs):F0} ms.\nEn sık neden: {top.Message}\n{all}",
-                   $"{events.Count} stutters in {duration.TotalMinutes:F1} minutes, worst {events.Max(e => e.DurationMs):F0} ms.\nMost common cause: {top.Message}\n{all}");
+        return L.T($"{duration.TotalMinutes:F1} dakikada {events.Count} takılma, en kötü {events.Max(e => e.DurationMs):F0} ms.\nEn sık neden: {top.Message}",
+                   $"{events.Count} stutters in {duration.TotalMinutes:F1} minutes, worst {events.Max(e => e.DurationMs):F0} ms.\nMost common cause: {top.Message}");
     }
 }

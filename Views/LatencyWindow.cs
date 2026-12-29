@@ -1,7 +1,4 @@
 using System.Diagnostics;
-using System.IO;
-using System.Runtime.InteropServices;
-using StutterSherlock.Native;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -10,143 +7,180 @@ using StutterSherlock.Core;
 
 namespace StutterSherlock.Views;
 
+/// <summary>LatencyMon benzeri gecikme ekranı. Ölçüm yalnızca pencere açıkken çalışır.</summary>
 public sealed class LatencyWindow : Window
 {
-    private readonly StackPanel _view = new();
-    private readonly ProcessSampler _processes = new();
-    private List<string> _fixes = Fixer.Available();
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
-    private readonly LatencyProbe _probe = new() { ThresholdMs = int.MaxValue };
+    private readonly LatencyProbe _probe = new() { ThresholdMs = 50 };
+    private readonly KernelMonitor? _kernel = Environment.IsPrivilegedProcess ? KernelMonitor.TryStart() : null;
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly Stopwatch _clock = Stopwatch.StartNew();
-    private KernelLatency? _kernel;
-    private double _current, _highest;
+    private readonly TextBlock _verdict = Text("", 14);
+    private readonly (TextBlock Value, ProgressBar Bar)[] _rows = new (TextBlock, ProgressBar)[5];
+    private readonly Button _fix, _undo;
+    private double _highest;
+    private int _stutters;
 
     public LatencyWindow()
     {
-        Title = "Latency";
-        Width = 680; Height = 600;
+        Title = L.T("Gecikmeler", "Latency");
+        Width = 640;
+        SizeToContent = SizeToContent.Height;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = (Brush)Application.Current.Resources["BackgroundBrush"];
+        Background = (Brush)Application.Current.FindResource("BackgroundBrush");
 
-        var fix = new Button { Content = "Fix problems", Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(12, 8, 12, 8) };
-        fix.Click += async (_, _) => { fix.IsEnabled = false; await FixAsync(); fix.IsEnabled = true; };
-        var panel = new DockPanel { Margin = new Thickness(16) };
-        DockPanel.SetDock(fix, Dock.Bottom);
-        panel.Children.Add(fix);
-        panel.Children.Add(new ScrollViewer { Content = _view });
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        panel.Children.Add(_verdict);
+        string[] names =
+        {
+            L.T("Şu anki zamanlayıcı gecikmesi (yaklaşık)", "Current timer latency (approx.)"),
+            L.T("En yüksek zamanlayıcı gecikmesi", "Highest timer latency"),
+            L.T("En yüksek DPC süresi (sürücü)", "Highest DPC time (driver)"),
+            L.T("En yüksek ISR süresi (sürücü)", "Highest ISR time (driver)"),
+            L.T("Diskten sayfa okuma (hard page fault)", "Hard page faults")
+        };
+        for (int i = 0; i < names.Length; i++)
+        {
+            var value = Text("-", 13);
+            var bar = new ProgressBar { Height = 8, Maximum = 2000, BorderThickness = new Thickness(0), Background = Brushes.DimGray };
+            panel.Children.Add(Text(names[i], 12, 12));
+            panel.Children.Add(value);
+            panel.Children.Add(bar);
+            _rows[i] = (value, bar);
+        }
+
+        var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 18, 0, 0) };
+        _fix = Make(L.T("Sorunu çöz", "Fix the problem"), async () => await FixAsync());
+        _undo = Make(L.T("Değişiklikleri geri al", "Undo changes"), () =>
+            MessageBox.Show(this, Fixer.Undo() ? L.T("Eski ayarlar geri yüklendi.", "Old settings restored.") : L.T("Bazı ayarlar geri alınamadı.", "Some settings could not be restored.")));
+        buttons.Children.Add(_fix);
+        buttons.Children.Add(_undo);
+        if (_kernel is null)
+            panel.Children.Add(Text(L.T("Sürücü ölçümü için ana ekrandan FPS ölç (yönetici) düğmesine bas.", "For driver timing, press Measure FPS (admin) on the main screen."), 12, 12));
+        panel.Children.Add(buttons);
         Content = panel;
 
-        try { _kernel = new KernelLatency(); }
-        catch (Exception ex) { Storage.Log("Kernel: " + ex.Message); }
         _probe.Start(_clock);
-        _timer.Tick += (_, _) => Refresh();
+        _timer.Tick += (_, _) => Update();
         _timer.Start();
-        Closed += (_, _) => Stop();
+        Closed += (_, _) => { _timer.Stop(); _probe.Dispose(); _kernel?.Dispose(); };
+        Update();
     }
 
-    private void Stop()
+    private static TextBlock Text(string text, double size, double top = 0) =>
+        new() { Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, top, 0, 3) };
+
+    private static Button Make(string text, Action click)
     {
-        _timer.Stop();
-        _probe.Stop();
-        _kernel?.Dispose();
-        _kernel = null;
-        _processes.Dispose();
+        var button = new Button { Content = text, Margin = new Thickness(5) };
+        button.Click += (_, _) => click();
+        return button;
     }
 
-    private List<(string Kind, string Text)> _problems = new();
-
-    private void Refresh()
+    private void Set(int row, double us, string text)
     {
-        _current = _probe.TakeMaxDelay() * 1000;
-        _highest = Math.Max(_highest, _current);
-        var (dpc, isr, faults, faultUs) = _kernel?.Read() ?? (Array.Empty<(string, double)>(), Array.Empty<(string, double)>(), 0, 0);
-        var drivers = dpc.Select(d => (Type: "DPC", d.Driver, d.Us)).Concat(isr.Select(d => (Type: "ISR", d.Driver, d.Us)))
-            .OrderByDescending(d => d.Us).ToArray();
-
-        var p = new List<(string Kind, string Text)>();
-        foreach (var d in drivers.Where(d => d.Us > 1000).DistinctBy(d => d.Driver))
-            p.Add(("DRIVER", $"{d.Driver} is slow ({d.Us:F0} µs). Update or roll it back yourself."));
-        if (faultUs > 10000) p.Add(("MANUAL", "Windows waited on the disk for memory. Close unused apps; check disk health and RAM."));
-        var m = new NativeMethods.MemoryStatusEx { Length = (uint)Marshal.SizeOf<NativeMethods.MemoryStatusEx>() };
-        if (NativeMethods.GlobalMemoryStatusEx(ref m) && m.MemoryLoad > 85) p.Add(("MANUAL", $"RAM is {m.MemoryLoad}% full. Close unused apps."));
-        var drive = new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory)!);
-        if (drive.AvailableFreeSpace < drive.TotalSize / 10) p.Add(("MANUAL", "System drive has less than 10% free space."));
-        var (top, _) = _processes.Sample();
-        foreach (var x in top.Where(x => x.CpuPercent > 25 && x.Pid != Environment.ProcessId))
-            p.Add(("MANUAL", $"{x.Name} is using {x.CpuPercent:F0}% CPU. Close it if you do not need it."));
-        if (_highest > 10000) p.Add(("DELAY", $"Windows woke up late (worst {_highest / 1000:F0} ms)."));
-        foreach (var fix in _fixes) p.Add(("FIXABLE", fix));
-        _problems = p;
-
-        _view.Children.Clear();
-        Line($"Running {_clock.Elapsed:hh\\:mm\\:ss}", Brushes.Gray);
-        Line("MEASUREMENTS", Brushes.White, 16);
-        Metric("Timer delay now", _current, 2000, 10000);
-        Metric("Timer delay worst", _highest, 2000, 10000);
-        Metric("Pagefault worst", faultUs, 4000, 10000);
-        Line($"Hard pagefaults: {faults:N0}", Brushes.Silver);
-        Line($"PROBLEMS ({p.Count})", Brushes.White, 16);
-        if (p.Count == 0) Line("● None measured so far.", Brushes.LightGreen);
-        foreach (var (kind, text) in p)
-            Line($"● [{kind}] {text}", kind == "DRIVER" ? Brushes.Tomato : kind == "FIXABLE" ? Brushes.DeepSkyBlue : Brushes.Orange);
-        Line("SLOWEST DRIVERS", Brushes.White, 16);
-        if (_kernel is null) Line("Driver data is not available.", Brushes.Orange);
-        foreach (var d in drivers.Take(6)) Metric($"{d.Driver} ({d.Type})", d.Us, 500, 1000);
+        _rows[row].Value.Text = text;
+        _rows[row].Bar.Value = Math.Min(us, 2000);
+        _rows[row].Bar.Foreground = us < 500 ? Brushes.LimeGreen : us < 1000 ? Brushes.Orange : Brushes.Red;
     }
 
-    private void Line(string text, Brush color, double size = 13) =>
-        _view.Children.Add(new TextBlock { Text = text, Foreground = color, FontSize = size, TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, size > 13 ? 14 : 2, 0, 2) });
-
-    private void Metric(string name, double us, double warn, double bad)
+    private void Update()
     {
-        var color = us > bad ? Brushes.Tomato : us > warn ? Brushes.Orange : Brushes.LightGreen;
-        var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
-        var value = new TextBlock { Text = $"{us:N0} µs", Foreground = color };
-        DockPanel.SetDock(value, Dock.Right);
-        row.Children.Add(value);
-        row.Children.Add(new TextBlock { Text = name, Foreground = Brushes.Silver });
-        _view.Children.Add(row);
-    }
+        double now = Math.Max(0, _probe.TakeMaxDelay()) * 1000;
+        _highest = Math.Max(_highest, now);
+        while (_probe.TryDequeue(out _)) _stutters++;
+        Set(0, now, $"{now:N0} µs");
+        Set(1, _highest, $"{_highest:N0} µs");
 
-    private async Task FixAsync()
-    {
-        var all = _problems.ToArray();
-        if (!all.Any(x => x.Kind is "FIXABLE") || all.All(x => x.Kind == "DRIVER"))
-        { Ask("Nothing here can be fixed automatically. Follow the advice in the problem list.", "OK"); return; }
+        var k = _kernel?.Read();
+        string needsAdmin = L.T("yönetici gerekir", "needs admin");
+        Set(2, k?.Dpc ?? 0, k is { } a ? $"{a.Dpc:N0} µs  ·  {a.DpcDriver}" : needsAdmin);
+        Set(3, k?.Isr ?? 0, k is { } b ? $"{b.Isr:N0} µs  ·  {b.IsrDriver}" : needsAdmin);
+        Set(4, k?.FaultUs / 100 ?? 0, k is { } c ? $"{c.Faults}  ·  {L.T("en uzun", "longest")} {c.FaultUs / 1000:N1} ms" : needsAdmin);
 
-        if (Ask($"{all.Length} item(s) found. Do you want us to fix it?\n\n• {string.Join("\n• ", _fixes)}\n\nDrivers and manual items are not changed.",
-                "Yes, I want", "No, I'll do it myself") != 0) return;
-        int restore = Ask("Warning: Windows settings will be changed.\nCreate a restore point first?", "Create and continue", "Continue without", "Cancel");
-        if (restore is not (0 or 1)) return;
-        if (restore == 0 && !await Task.Run(Fixer.CreateRestorePoint) &&
-            Ask("The restore point could not be created.", "Continue anyway", "Cancel") != 0) return;
-        try
+        bool driver = k is { } d && Math.Max(d.Dpc, d.Isr) > 1000;
+        if (driver)
         {
-            Ask(await Task.Run(Fixer.Apply), "OK");
-            _fixes = await Task.Run(Fixer.Available);
+            string name = k!.Value.Dpc >= k.Value.Isr ? k.Value.DpcDriver : k.Value.IsrDriver;
+            _verdict.Text = L.T($"Sorun sürücüde: {name}. Ses cızırtısı veya donma yapabilir. Program sürücüye dokunmaz; üreticinin sitesinden güncelle.",
+                $"Driver problem: {name}. It can cause audio crackle or freezes. This app does not touch drivers; update it from the maker's site.");
         }
-        catch (Exception ex) { Ask("Fix failed: " + ex.Message, "OK"); }
+        else if (_stutters > 0)
+            _verdict.Text = L.T($"{_stutters} donma/takılma yakalandı. Güç ayarları yardımcı olabilir.", $"{_stutters} freezes/stutters caught. Power settings may help.");
+        else
+            _verdict.Text = L.T("Şimdilik sorun yok. Kasma veya cızırtı olana kadar pencereyi açık tut.", "No problem so far. Keep this open until the stutter or crackle happens.")
+                + (k is null ? L.T(" (Sürücüler ölçülmüyor.)", " (Drivers are not measured.)") : "");
+
+        _fix.Visibility = driver ? Visibility.Collapsed : Visibility.Visible;
+        _undo.Visibility = Fixer.CanUndo ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private int Ask(string message, params string[] options)
     {
-        int result = -1;
-        var dialog = new Window { Title = "Stutter Sherlock", Owner = this, Width = 520, SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Background };
-        var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+        int answer = -1;
+        var dialog = new Window
+        {
+            Owner = this, Title = "Stutter Sherlock", Width = 520, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Background
+        };
+        var row = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 16, 0, 0) };
         for (int i = 0; i < options.Length; i++)
         {
             int index = i;
-            var b = new Button { Content = options[i], Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(12, 6, 12, 6) };
-            b.Click += (_, _) => { result = index; dialog.Close(); };
-            buttons.Children.Add(b);
+            row.Children.Add(Make(options[i], () => { answer = index; dialog.Close(); }));
         }
-        var panel = new StackPanel { Margin = new Thickness(16) };
-        panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
-        panel.Children.Add(buttons);
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        panel.Children.Add(Text(message, 14));
+        panel.Children.Add(row);
         dialog.Content = panel;
         dialog.ShowDialog();
-        return result;
+        return answer;
+    }
+
+    private async Task FixAsync()
+    {
+        List<string> fixes = Fixer.Detect();
+        if (fixes.Count == 0)
+        {
+            Ask(L.T("Değiştirilecek bir ayar bulunamadı.", "No setting needs changing."), "OK");
+            return;
+        }
+        string list = string.Join("\n", fixes.Select(id => "• " + Fixer.Title(id)));
+        if (Ask(L.T("Çözmemi ister misin?\n\n", "Do you want me to fix it?\n\n") + list +
+                L.T("\n\nBunlar yaygın nedenlerdir, sonuç garanti değil. Dizüstünde pil tüketimi artar.", "\n\nThese are common causes, not a guarantee. Laptops will use more battery."),
+                L.T("Evet, isterim", "Yes, please"), L.T("Hayır, kendim yaparım", "No, I'll do it myself")) != 0) return;
+
+        int restore = Ask(L.T("Ayarları değiştirmeden önce: geri yükleme noktası oluşturulsun mu?", "Before changing settings: create a restore point?"),
+            L.T("Evet, oluştur", "Yes, create it"), L.T("Hayır, devam et", "No, continue"), L.T("İptal", "Cancel"));
+        if (restore is not (0 or 1)) return;
+
+        _fix.IsEnabled = false;
+        try
+        {
+            if (restore == 0 && !await CreateRestorePointAsync() &&
+                Ask(L.T("Geri yükleme noktası oluşturulamadı (Sistem Koruması kapalı olabilir veya son 24 saatte bir nokta var). Yine de devam?",
+                        "Could not create a restore point (System Protection may be off, or one exists from the last 24 hours). Continue anyway?"),
+                    L.T("Devam et", "Continue"), L.T("İptal", "Cancel")) != 0) return;
+            Ask(Fixer.Apply(fixes), "OK");
+        }
+        catch (Exception ex)
+        {
+            Storage.Log("Fix error: " + ex.Message);
+            Ask(ex.Message, "OK");
+        }
+        finally { _fix.IsEnabled = true; }
+    }
+
+    private static async Task<bool> CreateRestorePointAsync()
+    {
+        const string command = "try { Checkpoint-Computer -Description 'StutterSherlock' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop -WarningAction Stop; exit 0 } catch { exit 1 }";
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -Command \"{command}\"")
+            { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
+            if (process is null) return false;
+            await process.WaitForExitAsync();
+            return process.ExitCode == 0;
+        }
+        catch (System.ComponentModel.Win32Exception) { return false; }
     }
 }

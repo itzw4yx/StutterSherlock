@@ -1,77 +1,131 @@
-using System.Diagnostics;
 using System.IO;
-using System.Text.RegularExpressions;
+using System.Runtime.InteropServices;
+using System.Text.Json;
 using Microsoft.Win32;
 
 namespace StutterSherlock.Core;
 
-/// <summary>Only reversible Windows settings. Drivers are never touched.</summary>
+/// <summary>Yalnızca geri alınabilir güç ve kayıt ayarlarını değiştirir. Sürücüye dokunmaz.</summary>
 public static class Fixer
 {
-    private const string Plan = "7b1d6c2e-5a4f-4d0b-9c1a-2f6e8b3a9d10";
-    private const string DvrKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\GameDVR";
-    public static readonly string UndoFile = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StutterSherlock", "undo.cmd");
-
-    private static (bool Ok, string Text) Run(string file, string args)
+    public sealed record PowerUndo(Guid Scheme, Guid Sub, Guid Setting, uint Value);
+    public sealed class UndoData
     {
-        using var p = Process.Start(new ProcessStartInfo(file, args)
-            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
-        string text = p.StandardOutput.ReadToEnd();
-        p.WaitForExit();
-        return (p.ExitCode == 0, text);
+        public Guid? Plan { get; set; }
+        public int? Dvr { get; set; }
+        public List<PowerUndo> Power { get; set; } = new();
     }
 
-    private static string ActivePlan() =>
-        Regex.Match(Run("powercfg", "/getactivescheme").Text, "[0-9a-fA-F-]{36}").Value;
+    private static readonly Guid HighPerf = new("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c");
+    private static readonly (string Id, Guid Sub, Guid Setting)[] Settings =
+    {
+        ("usb", new("2a737441-1930-4402-8d77-b2bebba308a3"), new("48e6b7a6-50f5-4782-a5d4-53bb8f07e226")),
+        ("pcie", new("501a4d13-42af-4429-9fd1-a8218c268e20"), new("ee12f906-d277-404b-b6da-e5fa1a576df5"))
+    };
+    private const string DvrKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\GameDVR";
+    private static readonly string UndoPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StutterSherlock", "undo.json");
 
-    private static bool DvrOn => Registry.GetValue(DvrKey, "AppCaptureEnabled", 0) is 1;
+    [DllImport("powrprof.dll")] private static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr scheme);
+    [DllImport("powrprof.dll")] private static extern uint PowerSetActiveScheme(IntPtr root, ref Guid scheme);
+    [DllImport("powrprof.dll")] private static extern uint PowerReadACValueIndex(IntPtr root, ref Guid scheme, ref Guid sub, ref Guid setting, out uint value);
+    [DllImport("powrprof.dll")] private static extern uint PowerWriteACValueIndex(IntPtr root, ref Guid scheme, ref Guid sub, ref Guid setting, uint value);
 
-    public static List<string> Available()
+    private static Guid Active()
+    {
+        if (PowerGetActiveScheme(IntPtr.Zero, out IntPtr p) != 0) return Guid.Empty;
+        Guid scheme = Marshal.PtrToStructure<Guid>(p);
+        Marshal.FreeHGlobal(p);
+        return scheme;
+    }
+
+    public static string Title(string id) => id switch
+    {
+        "plan" => L.T("Güç planını Yüksek Performans yap", "Switch to the High performance power plan"),
+        "usb" => L.T("USB seçmeli askıyı kapat (kulaklık cızırtısı)", "Disable USB selective suspend (headset crackle)"),
+        "pcie" => L.T("PCIe güç tasarrufunu kapat", "Disable PCIe power saving"),
+        _ => L.T("Xbox arka plan oyun kaydını kapat", "Turn off Xbox background capture")
+    };
+
+    public static List<string> Detect()
     {
         var list = new List<string>();
-        if (!ActivePlan().Equals(Plan, StringComparison.OrdinalIgnoreCase))
-            list.Add("Use a high performance power plan with USB and PCIe power saving off (helps audio crackle and freezes; uses more power)");
-        if (DvrOn) list.Add("Turn off Xbox background game capture");
+        Guid scheme = Active();
+        if (scheme != HighPerf) list.Add("plan");
+        foreach (var s in Settings)
+        {
+            Guid sub = s.Sub, setting = s.Setting;
+            if (PowerReadACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref setting, out uint v) == 0 && v != 0) list.Add(s.Id);
+        }
+        if (Registry.GetValue(DvrKey, "AppCaptureEnabled", 0) is 1) list.Add("dvr");
         return list;
     }
 
-    public static bool CreateRestorePoint() => Run("powershell",
-        "-NoProfile -Command \"try { Checkpoint-Computer -Description 'StutterSherlock' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop -WarningAction Stop } catch { exit 1 }\"").Ok;
+    private static UndoData Load() =>
+        File.Exists(UndoPath) ? JsonSerializer.Deserialize<UndoData>(File.ReadAllText(UndoPath)) ?? new() : new();
 
-    public static string Apply()
+    // Geri alma bilgisi her değişiklikten ÖNCE diske yazılır
+    private static void Save(UndoData u)
     {
-        var done = new List<string>();
-        var undo = new List<string> { "@echo off" };
-        string old = ActivePlan();
-        Directory.CreateDirectory(Path.GetDirectoryName(UndoFile)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(UndoPath)!);
+        File.WriteAllText(UndoPath, JsonSerializer.Serialize(u));
+    }
 
-        if (old.Length > 0 && !old.Equals(Plan, StringComparison.OrdinalIgnoreCase))
+    public static string Apply(IReadOnlyList<string> ids)
+    {
+        UndoData undo = Load();
+        var report = new List<string>();
+        foreach (string id in ids)
         {
-            // A separate copy, so the user's own plan stays unchanged
-            Run("powercfg", $"/delete {Plan}");
-            if (Run("powercfg", $"/duplicatescheme SCHEME_MIN {Plan}").Ok || Run("powercfg", $"/duplicatescheme {old} {Plan}").Ok)
+            bool ok = false;
+            if (id == "plan")
             {
-                Run("powercfg", $"/changename {Plan} \"Stutter Sherlock\"");
-                Run("powercfg", $"/setacvalueindex {Plan} 2a737441-1930-4402-8d77-b2bebba308a3 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 0");
-                Run("powercfg", $"/setacvalueindex {Plan} SUB_PCIEXPRESS ASPM 0");
-                if (Run("powercfg", $"/setactive {Plan}").Ok)
+                undo.Plan ??= Active();
+                Save(undo);
+                Guid target = HighPerf;
+                ok = PowerSetActiveScheme(IntPtr.Zero, ref target) == 0;
+            }
+            else if (id == "dvr")
+            {
+                undo.Dvr ??= 1;
+                Save(undo);
+                Registry.SetValue(DvrKey, "AppCaptureEnabled", 0, RegistryValueKind.DWord);
+                ok = true;
+            }
+            else
+            {
+                var s = Settings.First(x => x.Id == id);
+                Guid scheme = Active(), sub = s.Sub, setting = s.Setting;
+                if (PowerReadACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref setting, out uint old) == 0)
                 {
-                    undo.Add($"powercfg /setactive {old}");
-                    undo.Add($"powercfg /delete {Plan}");
-                    done.Add("Power plan changed");
+                    if (!undo.Power.Any(p => p.Scheme == scheme && p.Setting == setting)) undo.Power.Add(new(scheme, sub, setting, old));
+                    Save(undo);
+                    ok = PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref setting, 0) == 0
+                         && PowerSetActiveScheme(IntPtr.Zero, ref scheme) == 0;
                 }
             }
+            report.Add($"{(ok ? "✔" : "✖")} {Title(id)}");
         }
-        if (DvrOn)
+        string text = string.Join("\n", report);
+        Storage.Log("Fix:\n" + text);
+        return text;
+    }
+
+    public static bool CanUndo => File.Exists(UndoPath);
+
+    public static bool Undo()
+    {
+        UndoData u = Load();
+        bool ok = true;
+        foreach (PowerUndo p in u.Power)
         {
-            Registry.SetValue(DvrKey, "AppCaptureEnabled", 0, RegistryValueKind.DWord);
-            undo.Add($"reg add \"{DvrKey}\" /v AppCaptureEnabled /t REG_DWORD /d 1 /f");
-            done.Add("Game capture turned off");
+            Guid scheme = p.Scheme, sub = p.Sub, setting = p.Setting;
+            ok &= PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref setting, p.Value) == 0;
         }
-        if (done.Count == 0) return "Nothing could be changed on this PC.";
-        File.WriteAllLines(UndoFile, undo);
-        Storage.Log("Fix: " + string.Join(", ", done));
-        return string.Join("\n", done) + $"\n\nRestart your PC, then measure again.\nTo undo, run: {UndoFile}";
+        Guid plan = u.Plan ?? Active();
+        ok &= PowerSetActiveScheme(IntPtr.Zero, ref plan) == 0;
+        if (u.Dvr is int dvr) Registry.SetValue(DvrKey, "AppCaptureEnabled", dvr, RegistryValueKind.DWord);
+        if (ok) File.Delete(UndoPath);
+        Storage.Log("Undo: " + ok);
+        return ok;
     }
 }

@@ -64,12 +64,6 @@ internal static class NativeMethods
     [DllImport("pdh.dll")]
     internal static extern uint PdhGetFormattedCounterValue(IntPtr counter, uint format, IntPtr type, out PdhValue value);
 
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct PdhItem { public IntPtr Name; public PdhValue V; }
-
-    [DllImport("pdh.dll", EntryPoint = "PdhGetFormattedCounterArrayW")]
-    internal static extern uint PdhGetArray(IntPtr counter, uint format, ref int size, out int count, IntPtr buffer);
-
     [DllImport("pdh.dll")]
     internal static extern uint PdhCloseQuery(IntPtr query);
 

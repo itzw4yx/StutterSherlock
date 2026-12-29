@@ -16,8 +16,6 @@ public sealed record SystemSample(
     public double? ModifiedMb { get; init; }
     public double? DiskActivePercent { get; init; }
     public double? DiskQueue { get; init; }
-    public double? GpuPercent { get; init; }
-    public IReadOnlyDictionary<int, double>? GpuByPid { get; init; }
     public double? Fps { get; init; }
     public double? PingMs { get; init; }
     public string? Game { get; init; }

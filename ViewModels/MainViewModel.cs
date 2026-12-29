@@ -50,7 +50,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         static string V(double? v, string unit) => v is double d ? $"{d:N0}{unit}" : L.T("kullanılamıyor","unavailable");
         text.AppendLine($"\nCPU: {V(s.CpuPercent, " %")}   RAM: {V(s.RamPercent, " %")}   Commit: {V(s.CommitPercent, " %")}");
         text.AppendLine($"Boş: {V(s.FreeListMb, " MB")}   Standby: {V(s.StandbyMb, " MB")}   Modified: {V(s.ModifiedMb, " MB")}");
-        text.AppendLine($"GPU: {V(s.GpuPercent, " %")}   FPS: {V(s.Fps, "")}   {s.Game}");
         text.AppendLine($"Disk: {V(s.DiskActivePercent, " %")}   Kuyruk: {V(s.DiskQueue, "")}");
         text.AppendLine("\nEn çok işlemci kullananlar:");
         foreach (ProcessUsage p in s.TopProcesses) text.AppendLine($"   {p.Name}   %{p.CpuPercent:F1}");

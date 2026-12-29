@@ -36,8 +36,7 @@ public sealed class SessionRecorder : IDisposable
 
     private SystemSample Enrich(SystemSample s)
     {
-        string? game = GameDetector.Detect(s.ForegroundPid)
-            ?? (s.GpuByPid?.GetValueOrDefault(s.ForegroundPid) > 40 ? GameDetector.Name(s.ForegroundPid) : null);
+        string? game = GameDetector.Detect(s.ForegroundPid);
         double? fps = null, frame = _fps?.Read(game is null ? 0 : s.ForegroundPid, out fps);
         double? ping = _ping?.Poll();
         s = s with { Game = game, Fps = fps, PingMs = ping };

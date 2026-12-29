@@ -7,5 +7,5 @@ public sealed record StutterEvent(DateTime Time, TimeSpan Elapsed, double Durati
 {
     public EventKind Kind { get; init; }
     public IReadOnlyList<Cause> Causes { get; init; } = Array.Empty<Cause>();
-    public string ListText => $"{Time:HH:mm:ss}   {DurationMs,4:F0} ms   {(Context?.Game is null ? "" : $"{Context.Fps:F0} FPS   ")}{(Causes.Count > 0 ? Causes[0].Title : "-")}";
+    public string ListText => $"{Time:HH:mm:ss}   {DurationMs,4:F0} ms   {(Causes.Count > 0 ? Causes[0].Title : "-")}";
 }

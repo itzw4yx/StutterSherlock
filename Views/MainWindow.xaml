@@ -11,7 +11,7 @@
             <RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition Height="190" /><RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Grid>
-            <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /><ColumnDefinition /></Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal">
                 <Image Source="/logo.png" Width="32" Height="32" Margin="0,0,8,0" />
                 <TextBlock Text="Stutter Sherlock" FontSize="19" FontWeight="SemiBold" />
@@ -28,8 +28,8 @@
                 <TextBlock Text="{Binding ElapsedText}" HorizontalAlignment="Center" FontSize="18" Margin="0,6,0,0" />
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
-                <Button Content="Latency" Padding="10,6" Margin="0,0,6,0" Click="OnLatency" />
-                <Button x:Name="ScanButton" Padding="10,6" Click="OnScan" />
+                <Button x:Name="LatencyButton" Padding="8,6" Margin="0,0,6,0" Click="OnLatency" />
+                <Button x:Name="ScanButton" Padding="8,6" Click="OnScan" />
                 <Button x:Name="AdminButton" Padding="10,6" Margin="6,0,0,0" Click="OnAdmin" />
                 <Button x:Name="LangButton" Padding="10,6" Margin="6,0,0,0" Click="OnLanguage" />
             </StackPanel>

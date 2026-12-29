@@ -16,17 +16,10 @@ public static class GameDetector
             || !NativeMethods.GetMonitorInfo(NativeMethods.MonitorFromWindow(window, 2), ref info)) return null;
         var m = info.Monitor;
         if (r.Left > m.Left || r.Top > m.Top || r.Right < m.Right || r.Bottom < m.Bottom) return null;
-        return Name(pid);
-    }
-
-    public static string? Name(int pid)
-    {
-        if (pid == 0 || pid == Environment.ProcessId) return null;
         try
         {
             using var p = Process.GetProcessById(pid);
-            return p.ProcessName is "explorer" or "SearchHost" or "ShellExperienceHost" or "chrome" or "msedge"
-                or "firefox" or "opera" or "brave" or "vlc" or "VSCodium" or "Code" or "dwm" ? null : p.ProcessName;
+            return p.ProcessName is "explorer" or "SearchHost" or "ShellExperienceHost" ? null : p.ProcessName;
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return null; }
     }

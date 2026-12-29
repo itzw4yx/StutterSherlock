@@ -7,8 +7,8 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>StutterSherlock</AssemblyName>
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <Version>1.1.0</Version>
     <Product>Stutter Sherlock</Product>
-    <Version>1.2.0</Version>
     <SatelliteResourceLanguages>tr</SatelliteResourceLanguages>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
