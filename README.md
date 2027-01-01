@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/banner.gif" alt="Stutter Sherlock Banner" width="100%" />
+  <img src="banner1.gif" alt="Stutter Sherlock Banner" width="100%" />
 
   <br /><br />
 
@@ -23,7 +23,7 @@
   <p align="center">
     <a href="#-installation"><strong>Download & Install</strong></a> •
     <a href="#-how-it-works"><strong>How It Works</strong></a> •
-    <a href="#-root-cause-detection"><strong>Detection Matrix</strong></a> •
+    <a href="#-root-cause-detection-matrix"><strong>Detection Matrix</strong></a> •
     <a href="#-privacy--safety"><strong>Safety & Transparency</strong></a>
   </p>
 </div>
